@@ -1,0 +1,4 @@
+{
+  "firmwareRoot": "..\\!Firmware\\SlimeVR-Tracker-nRF-CC",
+  "_comment": "固件仓库根目录。可用环境变量 SLIMEVR_FW_ROOT 覆盖。工具只读它的 build/ 目录并调用它编译。"
+}
