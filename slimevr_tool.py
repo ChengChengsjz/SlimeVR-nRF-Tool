@@ -765,6 +765,16 @@ class App(tk.Tk):
         self.fw_combo["values"] = labels
         if labels and self.fw_var.get() not in labels:
             self.fw_var.set(labels[0])
+
+        # 列表为空时把原因说清楚，避免"固件列表莫名变空"
+        if not items:
+            if not os.path.isdir(self.build_dir):
+                self._log("固件目录不存在: %s" % self.build_dir, "err")
+                self._log("请在 tool.config.json 里把 firmwareRoot 指向固件仓库，"
+                          "或设置环境变量 SLIMEVR_FW_ROOT。", "err")
+            else:
+                self._log("固件目录里没有 .uf2: %s" % self.build_dir, "err")
+                self._log("先编译一次（正式固件 / 排障固件按钮），或用「浏览…」手选。", "sys")
         self._update_fw_info()
 
     def _browse_fw(self):
@@ -784,7 +794,7 @@ class App(tk.Tk):
     def _update_fw_info(self):
         path = getattr(self, "_fw_paths", {}).get(self.fw_var.get())
         if not path or not os.path.isfile(path):
-            self.fw_info.set("未找到固件，请先编译或浏览选择")
+            self.fw_info.set("未找到固件 | 固件目录: %s" % self.build_dir)
             return
         st = os.stat(path)
         self.fw_info.set("%s  |  %.0f KB  |  %s" % (
@@ -1185,6 +1195,25 @@ def cli_main(argv) -> int:
             return 0
         print("没等到设备恢复（可手动插拔）", file=sys.stderr)
         return 1
+
+    if "--where" in argv:
+        dbg = [
+            ("app_dir", app_dir()),
+            ("config", os.path.join(app_dir(), CONFIG_NAME)),
+            ("config_exists", os.path.isfile(os.path.join(app_dir(), CONFIG_NAME))),
+            ("config_content", read_tool_config()),
+            ("env SLIMEVR_FW_ROOT", os.environ.get("SLIMEVR_FW_ROOT", "")),
+            ("fw_root", find_cc_root()),
+            ("build_dir", os.path.join(find_cc_root(), "build")),
+            ("build_exists", os.path.isdir(os.path.join(find_cc_root(), "build"))),
+        ]
+        for k, v in dbg:
+            print("%-20s %s" % (k, v))
+        bd = os.path.join(find_cc_root(), "build")
+        if os.path.isdir(bd):
+            uf2 = [f for f in os.listdir(bd) if f.lower().endswith(".uf2")]
+            print("%-20s %s" % ("uf2_files", ", ".join(sorted(uf2)) or "(none)"))
+        return 0
 
     if "--takeover-port" in argv:
         i = argv.index("--takeover-port")
