@@ -1,4 +1,4 @@
-﻿# 把 slimevr_tool.py 打包成单文件 exe（输出到 scripts\SlimeVRTool.exe）
+# 把 slimevr_tool.py 打包成单文件 exe（输出到 scripts\SlimeVRTool.exe）
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-exe.ps1
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -41,6 +41,8 @@ try {
         }
     }
     Copy-Item -LiteralPath $built -Destination $out -Force
+    # 清掉中间产物，避免误启动 build\pyi 里那份（它旁边没有 tool.config.json）
+    Remove-Item -LiteralPath $built -Force -ErrorAction SilentlyContinue
     Write-Host ("[ok] {0}  ({1:N1} MB)" -f $out, ((Get-Item $out).Length / 1MB)) -ForegroundColor Green
 } finally {
     Pop-Location

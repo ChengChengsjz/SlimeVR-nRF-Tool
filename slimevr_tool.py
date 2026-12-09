@@ -91,6 +91,21 @@ def read_tool_config() -> dict:
         return {}
 
 
+def save_tool_config(fw_root: str) -> bool:
+    """把 firmwareRoot 写回 tool.config.json（保留其它键）。"""
+    path = os.path.join(app_dir(), CONFIG_NAME)
+    cfg = read_tool_config()
+    cfg["firmwareRoot"] = fw_root
+    cfg.setdefault("_comment", "固件仓库根目录（绝对路径）。可用环境变量 SLIMEVR_FW_ROOT 覆盖。")
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        return True
+    except Exception:
+        return False
+
+
 def find_cc_root() -> str:
     """定位固件仓库根目录（含 SlimeVR-Tracker-nRF 与 build 的那一层）。
 
@@ -110,15 +125,18 @@ def find_cc_root() -> str:
             return fw
 
     here = app_dir()
-    candidates = [here, os.path.dirname(here), os.path.dirname(os.path.dirname(here))]
-    for cand in candidates:
+    # 只认同一个标志：固件仓库根目录下必有应用目录 SlimeVR-Tracker-nRF。
+    # 不用 "有 build 目录" 这种弱判据——工具自己的 build/（PyInstaller 产物）
+    # 会命中，最后拼出 .../build/build 这种错路径。
+    cand = here
+    for _ in range(6):
         if os.path.isdir(os.path.join(cand, "SlimeVR-Tracker-nRF")):
             return cand
-    for cand in candidates:
-        if (os.path.isdir(os.path.join(cand, "build"))
-                and os.path.isdir(os.path.join(cand, "patches"))):
-            return cand
-    return os.path.dirname(here)
+        parent = os.path.dirname(cand)
+        if parent == cand:
+            break
+        cand = parent
+    return here
 
 
 # --------------------------------------------------------------------------
@@ -266,13 +284,22 @@ def uf2_base_addr(path):
 
 
 def volume_bootloader_info(root):
-    """返回 (是否 SoftDevice 布局, INFO_UF2.TXT 文本)；读不到返回 (None, "")。"""
+    """返回 (是否 SoftDevice 布局, INFO_UF2.TXT 文本)；读不到返回 (None, "")。
+
+    注意不能只看有没有 "SoftDevice" 这个词：无 SoftDevice 的板子同样会写
+    `SoftDevice: not found`，按关键词判断会把普通板子误判成 SD 布局。
+    """
     try:
         info = os.path.join(root, "INFO_UF2.TXT")
         if not os.path.isfile(info):
             return None, ""
         txt = open(info, encoding="utf-8", errors="replace").read()
-        return ("SoftDevice" in txt), txt
+        m = re.search(r"SoftDevice:\s*([^\r\n]*)", txt, re.IGNORECASE)
+        if not m:
+            return False, txt          # 没有该字段 = 无 SoftDevice
+        val = m.group(1).strip().lower()
+        has_sd = bool(val) and ("not found" not in val) and (val not in ("none", "no", "-"))
+        return has_sd, txt
     except Exception:
         return None, ""
 
@@ -452,6 +479,8 @@ class App(tk.Tk):
         self.fw_combo.pack(side="left", padx=(4, 6), fill="x", expand=True)
         ttk.Button(row, text="浏览…", width=8, command=self._browse_fw).pack(side="left")
         ttk.Button(row, text="重扫", width=6, command=self._refresh_firmware).pack(side="left", padx=4)
+        ttk.Button(row, text="设置固件目录…", width=13,
+                   command=self._pick_fw_root).pack(side="left", padx=(0, 4))
 
         self.fw_info = tk.StringVar(value="")
         ttk.Label(flash_box, textvariable=self.fw_info, foreground="#666").pack(anchor="w", padx=10)
@@ -776,6 +805,26 @@ class App(tk.Tk):
                 self._log("固件目录里没有 .uf2: %s" % self.build_dir, "err")
                 self._log("先编译一次（正式固件 / 排障固件按钮），或用「浏览…」手选。", "sys")
         self._update_fw_info()
+
+    def _pick_fw_root(self):
+        """选择固件仓库目录（必须是含 SlimeVR-Tracker-nRF 的那一层），写回配置。"""
+        init = self.cc_root if os.path.isdir(self.cc_root) else os.path.dirname(app_dir())
+        path = filedialog.askdirectory(title="选择固件仓库目录（含 SlimeVR-Tracker-nRF）",
+                                       initialdir=init, mustexist=True)
+        if not path:
+            return
+        path = os.path.abspath(path)
+        if not os.path.isdir(os.path.join(path, "SlimeVR-Tracker-nRF")):
+            self._log("选中的目录不是固件仓库根目录：里面没有 SlimeVR-Tracker-nRF 子目录。", "err")
+            self._log("请选中形如 ...\\SlimeVR-Tracker-nRF-CC 的那一层（它的下一级才是 app 目录）。", "sys")
+            return
+        if not save_tool_config(path):
+            self._log("写入 tool.config.json 失败，可能没有写权限。", "err")
+            return
+        self.cc_root = path
+        self.build_dir = os.path.join(self.cc_root, "build")
+        self._log("固件目录已设为: %s" % self.cc_root, "sys")
+        self._refresh_firmware()
 
     def _browse_fw(self):
         path = filedialog.askopenfilename(title="选择 UF2 固件",
