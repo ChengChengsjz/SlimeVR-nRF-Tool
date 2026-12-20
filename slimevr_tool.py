@@ -283,6 +283,32 @@ def uf2_base_addr(path):
     return None
 
 
+def volume_app_base(root):
+    """用盘里的 CURRENT.UF2（上一个应用镜像的备份）反推 bootloader 的应用基址。
+
+    比 INFO_UF2.TXT 里的 SoftDevice 行可靠：有些 nice!nano 克隆的
+    INFO_UF2.TXT 是模板残留（写着 SoftDevice: S140），实际应用仍在 0x1000。
+    """
+    try:
+        path = os.path.join(root, "CURRENT.UF2")
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as fh:
+            off = 0
+            for _ in range(64):
+                fh.seek(off)
+                hdr = fh.read(32)
+                if len(hdr) < 32:
+                    return None
+                m0, m1, _flags, addr = struct.unpack("<4I", hdr[:16])
+                if m0 == UF2_MAGIC0 and m1 == UF2_MAGIC1 and addr:
+                    return addr
+                off += 512
+    except Exception:
+        return None
+    return None
+
+
 def volume_bootloader_info(root):
     """返回 (是否 SoftDevice 布局, INFO_UF2.TXT 文本)；读不到返回 (None, "")。
 
@@ -311,8 +337,23 @@ def check_layout_match(uf2, root):
     SoftDevice 且应用不会被跳转到，表现为刷完不启动。
     """
     base = uf2_base_addr(uf2)
+    if base is None:
+        return True, ""
+
+    # 优先用 CURRENT.UF2 的实际基址判断布局（最可靠）
+    app_base = volume_app_base(root)
+    if app_base is not None:
+        wants_sd = app_base >= UF2_SD_BASE
+        if wants_sd and base < UF2_SD_BASE:
+            return False, ("目标板原有固件在 0x%X（SoftDevice 布局），"
+                           "而该固件基址是 0x%X。请改用 -SoftDevice/-Daxiong 编译的固件。" % (app_base, base))
+        if (not wants_sd) and base >= UF2_SD_BASE:
+            return False, ("目标板原有固件在 0x%X（无 SoftDevice 布局），"
+                           "而该固件基址是 0x%X。请改用普通固件。" % (app_base, base))
+        return True, ""
+
     needs_sd, info = volume_bootloader_info(root)
-    if base is None or needs_sd is None:
+    if needs_sd is None:
         return True, ""  # 判断不了就不拦
     if needs_sd and base < UF2_SD_BASE:
         return False, (
